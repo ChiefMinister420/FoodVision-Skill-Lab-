@@ -6,7 +6,7 @@ export const sampleDishes: FoodDishSample[] = [
     id: 'tempura-bowl',
     name: 'Crispy Ebi Tempura Donburi',
     cuisine: 'Japanese',
-    imageUrl: 'https://images.unsplash.com/photo-1569718212165-3a8278d5f624?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/training-images/bench-tempura-bowl.jpg',
     description: 'Battered tiger prawns and lotus root over steamed koshihikari rice drizzled with sweet tentsuyu glaze.',
     scaleAnalysis: {
       microScale: {
@@ -94,7 +94,7 @@ export const sampleDishes: FoodDishSample[] = [
     id: 'pizza-margherita',
     name: 'Artisan Neapolitan Pizza Margherita',
     cuisine: 'Italian / Mediterranean',
-    imageUrl: 'https://images.unsplash.com/photo-1604382354936-07c5d9983bd3?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/training-images/bench-pizza-margherita.jpg',
     description: 'High-hydration sourdough crust baked at 480°C with San Marzano tomatoes, buffalo mozzarella, and fresh basil.',
     scaleAnalysis: {
       microScale: {
@@ -180,7 +180,7 @@ export const sampleDishes: FoodDishSample[] = [
     id: 'sichuan-kungpao',
     name: 'Sichuan Gong Bao Chicken (Kung Pao)',
     cuisine: 'Chinese / Sichuan',
-    imageUrl: 'https://images.unsplash.com/photo-1525755662778-989d0524087e?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/training-images/bench-sichuan-kungpao.jpg',
     description: 'Diced chicken thigh stir-fried in smoking wok-hei with roasted peanuts, Sichuan peppercorns, scallions, and dried facing-heaven chilis.',
     scaleAnalysis: {
       microScale: {
@@ -267,7 +267,7 @@ export const sampleDishes: FoodDishSample[] = [
     id: 'greek-salad',
     name: 'Kalamata Mediterranean Horiatiki Salad',
     cuisine: 'Greek / Mediterranean',
-    imageUrl: 'https://images.unsplash.com/photo-1540420773420-3366772f4999?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/training-images/bench-greek-salad.jpg',
     description: 'Crisp English cucumbers, vine-ripened tomatoes, bell peppers, Kalamata olives, oregano, and a slab of Greek sheep feta with cold-pressed olive oil.',
     scaleAnalysis: {
       microScale: {
@@ -354,7 +354,7 @@ export const sampleDishes: FoodDishSample[] = [
     id: 'vietnamese-pho',
     name: 'Hanoi Beef Pho Bo (Phở Bò)',
     cuisine: 'Vietnamese / Southeast Asian',
-    imageUrl: 'https://images.unsplash.com/photo-1582878826629-29b7ad1cdc43?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/training-images/bench-vietnamese-pho.jpg',
     description: '12-hour simmered bone broth infused with star anise and charred cinnamon, flat rice noodles, rare flank steak, bean sprouts, and fresh culantro.',
     scaleAnalysis: {
       microScale: {
@@ -440,7 +440,7 @@ export const sampleDishes: FoodDishSample[] = [
     id: 'french-croissant',
     name: 'French Pure Butter Pain au Croissant',
     cuisine: 'French / European',
-    imageUrl: 'https://images.unsplash.com/photo-1555507036-ab1f4038808a?auto=format&fit=crop&w=800&q=80',
+    imageUrl: '/training-images/bench-french-croissant.jpg',
     description: 'Traditional French viennoiserie with 27 laminated layers of cultured Normandy butter, baked to a deep golden honeycomb flakiness.',
     scaleAnalysis: {
       microScale: {

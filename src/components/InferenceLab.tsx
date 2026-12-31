@@ -5,7 +5,8 @@ import { FeatureMapCanvas } from './FeatureMapCanvas';
 import { RadarChart } from './RadarChart';
 import { AttributeTrendPanel, SessionHistoryItem } from './AttributeTrendPanel';
 import { ReportModal } from './ReportModal';
-import { Upload, Sparkles, CheckCircle2, Layers, FileDown, Sliders, Database } from 'lucide-react';
+import { TrainedModelPanel, TrainedModelSummary, ModelDatasetItem } from './TrainedModelPanel';
+import { Upload, Sparkles, CheckCircle2, Layers, FileDown, Sliders } from 'lucide-react';
 
 interface InferenceLabProps {
   onOpenDeveloperHub: (tab?: 'architecture' | 'ibm-benchmarks' | 'repo-docker') => void;
@@ -20,7 +21,11 @@ export const InferenceLab: React.FC<InferenceLabProps> = () => {
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<'cooking' | 'texture' | 'dietary' | 'cuisine' | 'flavor' | 'nutrition'>('cooking');
   const [customImageUploaded, setCustomImageUploaded] = useState<string | null>(null);
   const [isReportModalOpen, setIsReportModalOpen] = useState(false);
-  const [isDbSynced, setIsDbSynced] = useState<boolean>(true);
+  const [trainedModel, setTrainedModel] = useState<TrainedModelSummary | null>(null);
+  const [isModelLoading, setIsModelLoading] = useState<boolean>(true);
+  const [isTrainingModel, setIsTrainingModel] = useState<boolean>(false);
+  const [nearestMatches, setNearestMatches] = useState<{ id: string; name: string; cuisine: string; similarity: number }[]>([]);
+  const [lastInferenceVersion, setLastInferenceVersion] = useState<string | null>(null);
 
   // Session history state linked with backend database
   const [sessionHistory, setSessionHistory] = useState<SessionHistoryItem[]>([
@@ -76,7 +81,7 @@ export const InferenceLab: React.FC<InferenceLabProps> = () => {
     },
   ]);
 
-  // Link with backend database on mount: fetch stored classification history
+  // Link with backend database & trained MS-CNN model on mount
   useEffect(() => {
     fetch('/api/history')
       .then((res) => {
@@ -86,11 +91,25 @@ export const InferenceLab: React.FC<InferenceLabProps> = () => {
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {
           setSessionHistory(data);
-          setIsDbSynced(true);
         }
       })
       .catch((err) => {
         console.warn('Backend database history sync note:', err);
+      });
+
+    fetch('/api/model/status')
+      .then((res) => {
+        if (!res.ok) throw new Error('Model status endpoint returned error');
+        return res.json();
+      })
+      .then((data: TrainedModelSummary) => {
+        setTrainedModel(data);
+      })
+      .catch((err) => {
+        console.warn('Trained model status fetch note:', err);
+      })
+      .finally(() => {
+        setIsModelLoading(false);
       });
   }, []);
 
@@ -151,19 +170,56 @@ export const InferenceLab: React.FC<InferenceLabProps> = () => {
         topAttribute: newEntry.topAttribute,
         confidenceThreshold,
       }),
-    })
-      .then((res) => {
-        if (res.ok) setIsDbSynced(true);
-      })
-      .catch((err) => {
-        console.warn('Backend database write note:', err);
-      });
+    }).catch((err) => {
+      console.warn('Backend database write note:', err);
+    });
   };
 
   const handleSelectDish = (dish: FoodDishSample) => {
     setSelectedDish(dish);
     setCustomImageUploaded(null);
+    setNearestMatches([]);
+    setLastInferenceVersion(null);
     recordDishToHistory(dish);
+  };
+
+  const handleRetrainModel = async (epochs: number) => {
+    setIsTrainingModel(true);
+    try {
+      const res = await fetch('/api/model/train', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ epochs, learningRate: 0.035 }),
+      });
+      if (!res.ok) throw new Error('Training request failed');
+      const updated: TrainedModelSummary = await res.json();
+      setTrainedModel(updated);
+    } catch (err) {
+      console.error('Model retraining error:', err);
+    } finally {
+      setIsTrainingModel(false);
+    }
+  };
+
+  const handleSelectTrainingDish = (item: ModelDatasetItem) => {
+    setCustomImageUploaded(null);
+    const placeholder: FoodDishSample = {
+      id: item.id,
+      name: item.name,
+      cuisine: item.cuisine,
+      imageUrl: item.localPath,
+      description: `Trained ${item.source} food photograph (${item.category}) evaluated through the live multi-scale CNN model.`,
+      scaleAnalysis: selectedDish.scaleAnalysis,
+      attributes: selectedDish.attributes,
+      radarSensoryVector: selectedDish.radarSensoryVector,
+      gradCamPoints: selectedDish.gradCamPoints,
+    };
+    setSelectedDish(placeholder);
+    const stageEl = document.getElementById('receptive-field-stage');
+    if (stageEl) {
+      stageEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    triggerAiAnalysis(item.localPath, item.name, true);
   };
 
   const handleResetSession = () => {
@@ -225,16 +281,19 @@ export const InferenceLab: React.FC<InferenceLabProps> = () => {
     reader.readAsDataURL(file);
   };
 
-  const triggerAiAnalysis = async (base64Img: string, dishLabel?: string) => {
+  const triggerAiAnalysis = async (imageSrc: string, dishLabel?: string, skipHistoryReset?: boolean) => {
     setIsAnalyzing(true);
     try {
+      const isLocalTrainedPath = imageSrc.startsWith('/training-images/');
       const response = await fetch('/api/analyze-food', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          imageBase64: base64Img,
+          imageBase64: isLocalTrainedPath ? undefined : imageSrc,
+          localPath: isLocalTrainedPath ? imageSrc : undefined,
           mimeType: 'image/jpeg',
           dishName: dishLabel || selectedDish.name,
+          engine: 'mscnn',
         }),
       });
 
@@ -244,81 +303,98 @@ export const InferenceLab: React.FC<InferenceLabProps> = () => {
 
       const data = await response.json();
       if (data && data.attributes) {
-        const updatedSample: FoodDishSample = {
-          ...selectedDish,
-          name: data.identifiedDish || selectedDish.name,
-          cuisine: data.culinaryOrigin || selectedDish.cuisine,
-          scaleAnalysis: {
-            microScale: {
-              receptiveField: data.scaleAnalysis?.microScale?.receptiveField || '3×3 Conv',
-              detectedFeatures: data.scaleAnalysis?.microScale?.detectedFeatures || ['Crisp exterior', 'Seasoning flecks'],
-              textureScore: data.scaleAnalysis?.microScale?.textureScore || 0.88,
-              primaryTextualTexture: data.scaleAnalysis?.microScale?.primaryTextualTexture || 'Fine-Grained Texture',
-              description: 'Fine 3x3 receptive field analysis via multi-scale visual extraction.',
-            },
-            mesoScale: {
-              receptiveField: data.scaleAnalysis?.mesoScale?.receptiveField || '7×7 Conv',
-              detectedIngredients: data.scaleAnalysis?.mesoScale?.detectedIngredients || ['Main ingredient', 'Garnish'],
-              boundaryClarity: data.scaleAnalysis?.mesoScale?.boundaryClarity || 0.85,
-              componentCountEstimate: data.scaleAnalysis?.mesoScale?.componentCountEstimate || 4,
-              description: 'Intermediate 7x7 receptive field isolating ingredient boundaries.',
-            },
-            macroScale: {
-              receptiveField: data.scaleAnalysis?.macroScale?.receptiveField || '15×15+ Conv',
-              dishContext: data.scaleAnalysis?.macroScale?.dishContext || 'Plated food',
-              presentationStyle: data.scaleAnalysis?.macroScale?.presentationStyle || 'Refined service',
-              temperatureEstimate: data.scaleAnalysis?.macroScale?.temperatureEstimate || 'Warm',
-              description: 'Global macro spatial pooling capturing dish presentation.',
-            },
-          },
-          attributes: {
-            cookingState: (data.attributes.cookingState || []).map((a: any) => ({
-              name: a.attribute,
-              confidence: a.confidence,
-              threshold: 0.5,
-            })),
-            texture: (data.attributes.texture || []).map((a: any) => ({
-              name: a.attribute,
-              confidence: a.confidence,
-              threshold: 0.5,
-            })),
-            dietary: (data.attributes.dietary || []).map((a: any) => ({
-              name: a.attribute,
-              confidence: a.confidence,
-              threshold: 0.5,
-            })),
-            cuisine: (data.attributes.cuisine || [
-              { attribute: data.culinaryOrigin || 'International', confidence: 0.94 }
-            ]).map((a: any) => ({
-              name: a.attribute,
-              confidence: a.confidence,
-              threshold: 0.5,
-            })),
-            flavor: (data.attributes.tasteProfile || []).map((a: any) => ({
-              name: a.attribute,
-              confidence: a.confidence,
-              threshold: 0.5,
-            })),
-            nutrition: (data.attributes.nutritionProfile || []).map((a: any) => ({
-              name: a.attribute,
-              confidence: a.confidence,
-              threshold: 0.5,
-            })),
-          },
-          gradCamPoints: (data.gradCamAttentionPoints || []).map((pt: any) => ({
-            x: pt.xPercent,
-            y: pt.yPercent,
-            weight: pt.weight,
-            reason: pt.reason,
-            scaleLevel: pt.scaleLevel || 'meso',
-          })),
-        };
+        if (Array.isArray(data.nearestTrainedDishes)) {
+          setNearestMatches(data.nearestTrainedDishes);
+        }
+        if (data.modelVersion) {
+          setLastInferenceVersion(data.modelVersion);
+        }
 
-        setSelectedDish(updatedSample);
-        recordDishToHistory(updatedSample);
+        let updatedForHistory: FoodDishSample | null = null;
+        setSelectedDish((prev) => {
+          const updatedSample: FoodDishSample = {
+            ...prev,
+            name: dishLabel || data.identifiedDish || prev.name,
+            cuisine: data.culinaryOrigin || prev.cuisine,
+            imageUrl: imageSrc,
+            scaleAnalysis: {
+              microScale: {
+                receptiveField: data.scaleAnalysis?.microScale?.receptiveField || '3×3 Conv',
+                detectedFeatures: data.scaleAnalysis?.microScale?.detectedFeatures || ['Edge gradients', 'Surface pigments'],
+                textureScore: data.scaleAnalysis?.microScale?.textureScore ?? 0.85,
+                primaryTextualTexture: data.scaleAnalysis?.microScale?.primaryTextualTexture || 'Fine-Grained Texture',
+                description: data.scaleAnalysis?.microScale?.description || 'Fine 3x3 receptive field analysis via multi-scale visual extraction.',
+              },
+              mesoScale: {
+                receptiveField: data.scaleAnalysis?.mesoScale?.receptiveField || '7×7 Conv',
+                detectedIngredients: data.scaleAnalysis?.mesoScale?.detectedIngredients || ['Main attribute', 'Secondary cue'],
+                boundaryClarity: data.scaleAnalysis?.mesoScale?.boundaryClarity ?? 0.82,
+                componentCountEstimate: data.scaleAnalysis?.mesoScale?.componentCountEstimate || 4,
+                description: data.scaleAnalysis?.mesoScale?.description || 'Intermediate 7x7 receptive field isolating ingredient boundaries.',
+              },
+              macroScale: {
+                receptiveField: data.scaleAnalysis?.macroScale?.receptiveField || '15×15+ Conv',
+                dishContext: data.scaleAnalysis?.macroScale?.dishContext || 'Plated food',
+                presentationStyle: data.scaleAnalysis?.macroScale?.presentationStyle || 'Balanced service',
+                temperatureEstimate: data.scaleAnalysis?.macroScale?.temperatureEstimate || 'Warm',
+                description: data.scaleAnalysis?.macroScale?.description || 'Global macro spatial pooling capturing dish presentation.',
+              },
+            },
+            attributes: {
+              cookingState: (data.attributes.cookingState || []).map((a: any) => ({
+                name: a.attribute,
+                confidence: a.confidence,
+                threshold: 0.5,
+              })),
+              texture: (data.attributes.texture || []).map((a: any) => ({
+                name: a.attribute,
+                confidence: a.confidence,
+                threshold: 0.5,
+              })),
+              dietary: (data.attributes.dietary || []).map((a: any) => ({
+                name: a.attribute,
+                confidence: a.confidence,
+                threshold: 0.5,
+              })),
+              cuisine: (data.attributes.cuisine || [
+                { attribute: data.culinaryOrigin || 'International', confidence: 0.9 }
+              ]).map((a: any) => ({
+                name: a.attribute,
+                confidence: a.confidence,
+                threshold: 0.5,
+              })),
+              flavor: (data.attributes.tasteProfile || []).map((a: any) => ({
+                name: a.attribute,
+                confidence: a.confidence,
+                threshold: 0.5,
+              })),
+              nutrition: (data.attributes.nutritionProfile || []).map((a: any) => ({
+                name: a.attribute,
+                confidence: a.confidence,
+                threshold: 0.5,
+              })),
+            },
+            radarSensoryVector: Array.isArray(data.radarSensoryVector) && data.radarSensoryVector.length === 6
+              ? data.radarSensoryVector
+              : prev.radarSensoryVector,
+            gradCamPoints: (data.gradCamAttentionPoints || []).map((pt: any) => ({
+              x: pt.xPercent,
+              y: pt.yPercent,
+              weight: pt.weight,
+              reason: pt.reason,
+              scaleLevel: pt.scaleLevel || 'meso',
+            })),
+          };
+          updatedForHistory = updatedSample;
+          return updatedSample;
+        });
+
+        if (updatedForHistory && (!skipHistoryReset || isLocalTrainedPath)) {
+          recordDishToHistory(updatedForHistory);
+        }
       }
     } catch (err) {
-      console.warn('Backend API fallback triggered:', err);
+      console.warn('Model inference error:', err);
     } finally {
       setIsAnalyzing(false);
     }
@@ -843,10 +919,44 @@ export const InferenceLab: React.FC<InferenceLabProps> = () => {
                   </div>
                 </div>
               ))}
+
+              {/* Nearest Trained Corpus Matches (shown after live MS-CNN inference) */}
+              {nearestMatches.length > 0 && (
+                <div className="p-3.5 rounded-xl bg-[#FAF8F5] border border-[#E8E4DC] space-y-2">
+                  <div className="flex items-center justify-between text-xs font-mono">
+                    <span className="font-bold text-stone-900 uppercase tracking-wider">
+                      Nearest Trained Visual Matches
+                    </span>
+                    {lastInferenceVersion && (
+                      <span className="text-stone-500">{lastInferenceVersion}</span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {nearestMatches.map((m) => (
+                      <span
+                        key={m.id}
+                        className="px-2.5 py-1 rounded-lg bg-white border border-[#E0D8CC] text-xs font-mono text-stone-800"
+                      >
+                        {m.name} <strong className="text-stone-950">{Math.round(m.similarity * 100)}%</strong>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>
       </div>
+
+      {/* Trained MS-CNN Model & Internet-Sourced Food Image Corpus */}
+      <TrainedModelPanel
+        model={trainedModel}
+        isLoading={isModelLoading}
+        isTraining={isTrainingModel}
+        onRetrain={handleRetrainModel}
+        onSelectTrainingDish={handleSelectTrainingDish}
+        onModelUpdated={(updated) => setTrainedModel(updated)}
+      />
 
       {/* Recharts-based Historical Session Trend Analysis Panel */}
       <AttributeTrendPanel
